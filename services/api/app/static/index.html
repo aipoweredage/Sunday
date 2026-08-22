@@ -33,7 +33,7 @@
     <section class="hero">
       <div class="card">
         <h1>STARK <span class="accent">X</span></h1>
-        <p class="subtitle">Personal AI operating system prototype. Day 1 build: safe tools, memory, approvals, logging, and a supervisor with model routing fallback.</p>
+        <p class="subtitle">Personal AI operating system prototype. Now with safe tools, semantic memory, real web research, approvals, logging, and a supervisor with model routing fallback.</p>
         <div class="status" id="status"><span class="pill">checking system...</span></div>
       </div>
       <div class="card">
@@ -49,6 +49,7 @@
         <div class="row">
           <button onclick="sendChat()">Send to STARK X</button>
           <button class="secondary" onclick="startVoice()">Push to Talk</button>
+          <button class="secondary" onclick="runResearch()">Research Web</button>
           <button class="secondary" onclick="quickTime()">Run Time Tool</button>
         </div>
         <p class="meta">Voice V0.1 uses the browser's experimental speech-recognition API when available. Realtime provider voice is the next milestone.</p>
@@ -132,6 +133,18 @@
       };
       recognition.onerror = (event) => log('Voice Error', event.error || 'unknown error');
       recognition.start();
+    }
+
+    async function runResearch() {
+      const query = document.getElementById('message').value.trim();
+      if (!query) {
+        log('Research', 'Type a research query first, for example: Research current AI voice APIs with sources.');
+        return;
+      }
+      log('Research Query', query);
+      const data = await api('/research', { query, user_id: 'local-user', max_sources: 4 });
+      log('Web Research', data);
+      speak(data.summary);
     }
 
     async function quickTime() {

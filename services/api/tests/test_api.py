@@ -6,6 +6,8 @@ from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.main import create_app
+from app.models import ResearchResponse, ResearchSource
+from app.research import parse_duckduckgo_html
 
 
 def make_client(tmp_path: Path) -> TestClient:
@@ -84,3 +86,80 @@ def test_dangerous_action_requires_approval(tmp_path: Path) -> None:
     assert data["requires_approval"] is True
     assert data["approval_id"]
     assert data["model_route"] == "approval_required"
+
+
+def test_semantic_memory_finds_related_language(tmp_path: Path) -> None:
+    client = make_client(tmp_path)
+    client.post(
+        "/memory/add",
+        json={
+            "user_id": "u1",
+            "memory_type": "preference",
+            "content": "I prefer concise morning briefings about my daily priorities.",
+        },
+    )
+    response = client.post(
+        "/memory/search",
+        json={"user_id": "u1", "query": "short daily summary", "limit": 3},
+    )
+    assert response.status_code == 200
+    results = response.json()["results"]
+    assert results
+    assert "concise morning briefings" in results[0]["content"]
+    assert results[0]["semantic_score"] > 0
+
+
+def test_duckduckgo_html_parser_extracts_sources() -> None:
+    html = """
+    <html><body>
+      <div class="result">
+        <a class="result__a" href="/l/?uddg=https%3A%2F%2Fexample.com%2Farticle">Example Article</a>
+        <a class="result__snippet">A useful result snippet.</a>
+      </div>
+    </body></html>
+    """
+    sources = parse_duckduckgo_html(html)
+    assert len(sources) == 1
+    assert sources[0].title == "Example Article"
+    assert sources[0].url == "https://example.com/article"
+    assert "useful" in sources[0].snippet
+
+
+class FakeResearchService:
+    async def research(self, request, trace_id: str):
+        return ResearchResponse(
+            query=request.query,
+            summary="Research summary with sources [1].",
+            sources=[ResearchSource(title="Source One", url="https://example.com", snippet="Snippet")],
+            provider="test.fake",
+            confidence=0.9,
+            trace_id=trace_id,
+            warnings=[],
+        )
+
+
+def test_research_endpoint_uses_research_service(tmp_path: Path) -> None:
+    client = make_client(tmp_path)
+    client.app.state.supervisor.research_service = FakeResearchService()
+    response = client.post(
+        "/research",
+        json={"user_id": "u1", "query": "Research current AI voice APIs", "max_sources": 2},
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["provider"] == "test.fake"
+    assert data["sources"][0]["url"] == "https://example.com"
+
+
+def test_chat_routes_research_queries(tmp_path: Path) -> None:
+    client = make_client(tmp_path)
+    client.app.state.supervisor.research_service = FakeResearchService()
+    response = client.post(
+        "/chat/text",
+        json={"user_id": "u1", "message": "Research current AI voice APIs with sources"},
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["model_route"] == "research.test.fake"
+    assert data["tool_calls"] == ["web_research"]
+    assert data["sources"] == ["https://example.com"]

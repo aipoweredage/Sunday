@@ -18,6 +18,8 @@ from .models import (
     MemoryCreateResponse,
     MemorySearchRequest,
     MemorySearchResponse,
+    ResearchRequest,
+    ResearchResponse,
     TimeToolResponse,
 )
 from .storage import SQLiteStore
@@ -111,6 +113,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> MemorySearchResponse:
         results = memory_store.search_memory(request.user_id, request.query, request.limit)
         return MemorySearchResponse(results=results, trace_id=trace_id(request_obj))
+
+    @app.post("/research", response_model=ResearchResponse)
+    async def research(
+        request: ResearchRequest,
+        request_obj: Request,
+        supervisor_agent: SupervisorAgent = Depends(get_supervisor),
+    ) -> ResearchResponse:
+        result = await supervisor_agent.research_service.research(request, trace_id=trace_id(request_obj))
+        store.add_audit_log(
+            "research.completed",
+            {"provider": result.provider, "source_count": len(result.sources), "query": result.query},
+            request.user_id,
+            trace_id(request_obj),
+        )
+        return result
 
     @app.post("/approvals/request", response_model=ApprovalResponse)
     async def request_approval(

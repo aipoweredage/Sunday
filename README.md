@@ -11,7 +11,8 @@ Current status: **V0.1 Day 1 build in progress**.
 - Health endpoint
 - Text chat endpoint
 - Safe tool calling (`get_current_datetime`)
-- Long-term memory add/search backed by local SQLite
+- Semantic long-term memory add/search backed by local SQLite hashed embeddings
+- Real web research endpoint with Perplexity support and no-key open-web fallback
 - Approval request flow for risky actions
 - Structured audit logs
 - Provider router with local fallback and optional OpenAI Responses API support
@@ -32,6 +33,8 @@ Open http://localhost:8000
 ## Optional provider config
 
 Copy `.env.example` to `.env` and add API keys. If no keys are configured, STARK X uses a safe local stub response so the prototype remains usable offline.
+
+For stronger web research, set `PERPLEXITY_API_KEY`. Without a key, `/research` attempts live open-web lookups through DuckDuckGo/Wikipedia-style public sources and degrades gracefully if the runtime environment blocks outbound web access.
 
 ## Safety posture
 

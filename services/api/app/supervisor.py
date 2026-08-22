@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from .config import Settings
-from .models import ApprovalRequest, ChatRequest, ChatResponse, MemoryCreateRequest
+from .models import ApprovalRequest, ChatRequest, ChatResponse, MemoryCreateRequest, ResearchRequest
 from .providers import LocalStubProvider, OpenAIResponsesProvider
+from .research import WebResearchService, is_research_query
 from .security import assess_action_risk, extract_memory_candidate, is_time_query, reject_secret_memory
 from .storage import SQLiteStore
 from .tools import get_current_datetime
@@ -20,6 +21,7 @@ class SupervisorAgent:
         self.store = store
         self.local_provider = LocalStubProvider()
         self.openai_provider = OpenAIResponsesProvider(settings)
+        self.research_service = WebResearchService(settings)
 
     async def handle_chat(self, request: ChatRequest, trace_id: str) -> ChatResponse:
         risk = assess_action_risk(request.message)
@@ -91,6 +93,34 @@ class SupervisorAgent:
                 model_route="tool_only",
                 tool_calls=["get_current_datetime"],
                 confidence=0.99,
+            )
+
+        if is_research_query(request.message):
+            research = await self.research_service.research(
+                ResearchRequest(query=request.message, user_id=request.user_id, max_sources=4),
+                trace_id=trace_id,
+            )
+            self.store.add_audit_log(
+                "research.completed",
+                {"provider": research.provider, "source_count": len(research.sources), "query": research.query},
+                request.user_id,
+                trace_id,
+            )
+            source_lines = "\n".join(
+                f"[{index}] {source.title} — {source.url}"
+                for index, source in enumerate(research.sources, start=1)
+            )
+            message = research.summary
+            if source_lines:
+                message = f"{message}\n\nSources:\n{source_lines}"
+            return ChatResponse(
+                message=message,
+                trace_id=trace_id,
+                model_route=f"research.{research.provider}",
+                tool_calls=["web_research"],
+                confidence=research.confidence,
+                sources=[source.url for source in research.sources],
+                warnings=research.warnings,
             )
 
         memories = self.store.search_memory(request.user_id, request.message, limit=5)

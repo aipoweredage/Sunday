@@ -9,6 +9,7 @@ from typing import Any, Iterator
 from uuid import UUID, uuid4
 
 from .config import Settings
+from .embeddings import LocalSemanticEmbedder, cosine_similarity, keyword_overlap_score
 from .models import ApprovalRequest, ApprovalResponse, MemoryCreateRequest, MemoryRecord
 
 
@@ -22,6 +23,7 @@ class SQLiteStore:
     def __init__(self, settings: Settings):
         self.settings = settings
         self.path = settings.sqlite_path
+        self.embedder = LocalSemanticEmbedder()
         if self.path != Path(":memory:"):
             self.path.parent.mkdir(parents=True, exist_ok=True)
         self.ensure_schema()
@@ -48,6 +50,7 @@ class SQLiteStore:
                     sensitivity TEXT NOT NULL DEFAULT 'personal',
                     source TEXT,
                     confidence REAL DEFAULT 1.0,
+                    embedding_json TEXT,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
                     deleted_at TEXT
@@ -78,6 +81,9 @@ class SQLiteStore:
                 );
                 """
             )
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(memories)").fetchall()}
+            if "embedding_json" not in columns:
+                conn.execute("ALTER TABLE memories ADD COLUMN embedding_json TEXT")
 
     def add_audit_log(
         self,
@@ -101,12 +107,13 @@ class SQLiteStore:
     def add_memory(self, request: MemoryCreateRequest, trace_id: str) -> MemoryRecord:
         memory_id = uuid4()
         now = datetime.now(timezone.utc).isoformat()
+        embedding = self.embedder.embed(request.content)
         with self.connect() as conn:
             conn.execute(
                 """
                 INSERT INTO memories
-                    (id, user_id, memory_type, content, sensitivity, source, confidence, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (id, user_id, memory_type, content, sensitivity, source, confidence, embedding_json, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     str(memory_id),
@@ -116,6 +123,7 @@ class SQLiteStore:
                     request.sensitivity,
                     request.source,
                     request.confidence,
+                    json.dumps(embedding),
                     now,
                     now,
                 ),
@@ -138,33 +146,50 @@ class SQLiteStore:
         )
 
     def search_memory(self, user_id: str, query: str, limit: int) -> list[MemoryRecord]:
-        like_query = f"%{query.lower()}%"
+        query_embedding = self.embedder.embed(query)
         with self.connect() as conn:
             rows = conn.execute(
                 """
-                SELECT id, user_id, memory_type, content, sensitivity, source, confidence, created_at
+                SELECT id, user_id, memory_type, content, sensitivity, source, confidence, embedding_json, created_at
                 FROM memories
                 WHERE user_id = ?
                   AND deleted_at IS NULL
-                  AND lower(content) LIKE ?
                 ORDER BY created_at DESC
-                LIMIT ?
+                LIMIT 500
                 """,
-                (user_id, like_query, limit),
+                (user_id,),
             ).fetchall()
-        return [
-            MemoryRecord(
-                id=UUID(row["id"]),
-                user_id=row["user_id"],
-                memory_type=row["memory_type"],
-                content=row["content"],
-                sensitivity=row["sensitivity"],
-                source=row["source"],
-                confidence=float(row["confidence"]),
-                created_at=datetime.fromisoformat(row["created_at"]),
+
+        scored: list[tuple[float, MemoryRecord]] = []
+        for row in rows:
+            try:
+                embedding = json.loads(row["embedding_json"] or "[]")
+            except json.JSONDecodeError:
+                embedding = []
+            semantic_score = cosine_similarity(query_embedding, embedding)
+            keyword_score = keyword_overlap_score(query, row["content"])
+            exact_bonus = 0.25 if query.lower() in row["content"].lower() else 0.0
+            score = semantic_score + keyword_score + exact_bonus
+            if score <= 0 and query.strip():
+                continue
+            scored.append(
+                (
+                    score,
+                    MemoryRecord(
+                        id=UUID(row["id"]),
+                        user_id=row["user_id"],
+                        memory_type=row["memory_type"],
+                        content=row["content"],
+                        sensitivity=row["sensitivity"],
+                        source=row["source"],
+                        confidence=float(row["confidence"]),
+                        created_at=datetime.fromisoformat(row["created_at"]),
+                        semantic_score=round(score, 4),
+                    ),
+                )
             )
-            for row in rows
-        ]
+        scored.sort(key=lambda item: item[0], reverse=True)
+        return [record for _, record in scored[:limit]]
 
     def create_approval(self, request: ApprovalRequest, trace_id: str) -> ApprovalResponse:
         approval_id = uuid4()

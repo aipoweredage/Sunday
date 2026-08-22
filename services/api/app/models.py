@@ -63,6 +63,7 @@ class MemoryRecord(BaseModel):
     source: str | None
     confidence: float
     created_at: datetime
+    semantic_score: float | None = Field(default=None, ge=-1, le=2)
 
 
 class MemoryCreateResponse(BaseModel):
@@ -79,6 +80,28 @@ class MemorySearchRequest(BaseModel):
 class MemorySearchResponse(BaseModel):
     results: list[MemoryRecord]
     trace_id: str
+
+
+class ResearchRequest(BaseModel):
+    query: str = Field(min_length=2, max_length=1200)
+    user_id: str = Field(default="local-user", min_length=1, max_length=128)
+    max_sources: int = Field(default=4, ge=1, le=8)
+
+
+class ResearchSource(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+    url: str = Field(min_length=1, max_length=2000)
+    snippet: str = Field(default="", max_length=2000)
+
+
+class ResearchResponse(BaseModel):
+    query: str
+    summary: str
+    sources: list[ResearchSource]
+    provider: str
+    confidence: float = Field(ge=0, le=1)
+    trace_id: str
+    warnings: list[str] = Field(default_factory=list)
 
 
 class ApprovalRequest(BaseModel):
