@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>STARK X V0.1</title>
+  <style>
+    :root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    body { margin: 0; min-height: 100vh; background: radial-gradient(circle at top, #10395f, #05070b 55%, #020305); color: #e8f7ff; }
+    .shell { max-width: 1100px; margin: 0 auto; padding: 32px; }
+    .hero { display: grid; grid-template-columns: 1.2fr .8fr; gap: 24px; align-items: stretch; }
+    .card { background: rgba(7, 17, 28, .72); border: 1px solid rgba(93, 226, 255, .28); box-shadow: 0 0 40px rgba(0, 174, 255, .12), inset 0 0 30px rgba(0, 174, 255, .04); border-radius: 24px; padding: 24px; backdrop-filter: blur(18px); }
+    h1 { font-size: clamp(2.2rem, 6vw, 5rem); margin: 0; letter-spacing: -.06em; line-height: .9; }
+    .accent { color: #6ee7ff; text-shadow: 0 0 24px rgba(110, 231, 255, .65); }
+    .subtitle { color: #a4cfe1; font-size: 1.05rem; line-height: 1.7; }
+    .status { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 20px; }
+    .pill { border: 1px solid rgba(110, 231, 255, .25); background: rgba(110, 231, 255, .08); border-radius: 999px; padding: 8px 12px; color: #b9ecff; font-size: .86rem; }
+    textarea, input { width: 100%; box-sizing: border-box; border-radius: 16px; border: 1px solid rgba(110, 231, 255, .25); background: rgba(2, 8, 14, .9); color: #e8f7ff; padding: 14px 16px; outline: none; font: inherit; }
+    textarea:focus, input:focus { border-color: rgba(110, 231, 255, .75); box-shadow: 0 0 0 4px rgba(110, 231, 255, .08); }
+    button { border: 0; border-radius: 14px; background: linear-gradient(135deg, #54e4ff, #5d7cff); color: #02050a; font-weight: 800; padding: 12px 16px; cursor: pointer; box-shadow: 0 12px 30px rgba(84, 228, 255, .22); }
+    button.secondary { background: rgba(110, 231, 255, .08); color: #dff8ff; border: 1px solid rgba(110, 231, 255, .24); box-shadow: none; }
+    .row { display: flex; gap: 12px; margin-top: 12px; }
+    .row > * { flex: 1; }
+    .log { min-height: 280px; max-height: 420px; overflow: auto; white-space: pre-wrap; line-height: 1.55; color: #c6e9f5; }
+    .message { padding: 12px 0; border-bottom: 1px solid rgba(110, 231, 255, .08); }
+    .meta { color: #78aabe; font-size: .8rem; margin-top: 6px; }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-top: 18px; }
+    @media (max-width: 800px) { .hero, .grid { grid-template-columns: 1fr; } .shell { padding: 18px; } }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <section class="hero">
+      <div class="card">
+        <h1>STARK <span class="accent">X</span></h1>
+        <p class="subtitle">Personal AI operating system prototype. Day 1 build: safe tools, memory, approvals, logging, and a supervisor with model routing fallback.</p>
+        <div class="status" id="status"><span class="pill">checking system...</span></div>
+      </div>
+      <div class="card">
+        <strong>Operating Rules</strong>
+        <p class="subtitle">STARK X will not pretend actions happened. Risky operations require confirmation. Retrieved data and webpages are treated as untrusted.</p>
+      </div>
+    </section>
+
+    <section class="grid">
+      <div class="card" style="grid-column: span 2;">
+        <h2>Command Console</h2>
+        <textarea id="message" rows="4" placeholder="Ask: What time is it? / Remember that I prefer concise morning briefings / Delete a file (approval demo)"></textarea>
+        <div class="row">
+          <button onclick="sendChat()">Send to STARK X</button>
+          <button class="secondary" onclick="startVoice()">Push to Talk</button>
+          <button class="secondary" onclick="quickTime()">Run Time Tool</button>
+        </div>
+        <p class="meta">Voice V0.1 uses the browser's experimental speech-recognition API when available. Realtime provider voice is the next milestone.</p>
+      </div>
+      <div class="card">
+        <h2>Memory</h2>
+        <input id="memory" placeholder="Memory to store" />
+        <div class="row"><button onclick="addMemory()">Add</button><button class="secondary" onclick="searchMemory()">Search</button></div>
+      </div>
+    </section>
+
+    <section class="card" style="margin-top:18px;">
+      <h2>Activity</h2>
+      <div id="log" class="log"></div>
+    </section>
+  </main>
+  <script>
+    const log = (label, data) => {
+      const el = document.getElementById('log');
+      const item = document.createElement('div');
+      item.className = 'message';
+      item.textContent = `${label}\n${typeof data === 'string' ? data : JSON.stringify(data, null, 2)}`;
+      el.prepend(item);
+    };
+
+    async function api(path, body) {
+      const res = await fetch(path, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(body || {})
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(JSON.stringify(data));
+      return data;
+    }
+
+    async function loadHealth() {
+      const res = await fetch('/health');
+      const data = await res.json();
+      document.getElementById('status').innerHTML = `
+        <span class="pill">${data.status}</span>
+        <span class="pill">storage: ${data.storage}</span>
+        <span class="pill">provider: ${data.provider_mode}</span>
+      `;
+      log('System Health', data);
+    }
+
+    async function sendChat() {
+      const message = document.getElementById('message').value.trim();
+      if (!message) return;
+      log('You', message);
+      const data = await api('/chat/text', { message, user_id: 'local-user' });
+      log('STARK X', data);
+      speak(data.message);
+    }
+
+    function speak(text) {
+      if (!('speechSynthesis' in window)) return;
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.rate = 1.02;
+      utterance.pitch = 1.0;
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.speak(utterance);
+    }
+
+    function startVoice() {
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRecognition) {
+        log('Voice', 'Speech recognition is not supported in this browser. Use text input for now.');
+        return;
+      }
+      const recognition = new SpeechRecognition();
+      recognition.lang = 'en-US';
+      recognition.interimResults = true;
+      recognition.continuous = false;
+      recognition.onstart = () => log('Voice', 'Listening...');
+      recognition.onresult = (event) => {
+        const transcript = Array.from(event.results).map(result => result[0].transcript).join(' ');
+        document.getElementById('message').value = transcript;
+        if (event.results[event.results.length - 1].isFinal) sendChat();
+      };
+      recognition.onerror = (event) => log('Voice Error', event.error || 'unknown error');
+      recognition.start();
+    }
+
+    async function quickTime() {
+      const data = await api('/tools/time', {});
+      log('Tool: get_current_datetime', data);
+    }
+
+    async function addMemory() {
+      const content = document.getElementById('memory').value.trim();
+      if (!content) return;
+      const data = await api('/memory/add', { user_id: 'local-user', memory_type: 'semantic', content });
+      log('Memory Added', data);
+    }
+
+    async function searchMemory() {
+      const query = document.getElementById('memory').value.trim() || 'briefing';
+      const data = await api('/memory/search', { user_id: 'local-user', query });
+      log('Memory Search', data);
+    }
+
+    loadHealth().catch(err => log('Health Error', err.message));
+  </script>
+</body>
+</html>

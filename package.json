@@ -1,0 +1,15 @@
+{
+  "name": "stark-x-monorepo",
+  "private": true,
+  "version": "0.1.0",
+  "description": "STARK X personal AI operating system monorepo",
+  "scripts": {
+    "api:dev": "cd services/api && ../../.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload",
+    "api:test": "cd services/api && ../../.venv/bin/python -m pytest -q",
+    "web:dev": "cd apps/web && npm run dev"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ]
+}
